@@ -1,0 +1,166 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # CTFd Capture The Flag platform,
+    # packaged unmodified from the
+    # official ctfd/ctfd Docker Hub
+    # image, pinned to the 3.8.9 tag
+    # for amd64 and arm64 (verified
+    # from the Docker Hub API), not
+    # latest. CTFd is Apache-2.0
+    # licensed (see
+    # upstream-LICENSE.txt) and the
+    # CTFd name is a trademark of its
+    # owner (see the .lang, disclosed
+    # in all 26 languages). One
+    # container, one published port,
+    # no external database: the
+    # embedded SQLite database, the
+    # filesystem cache, uploads and
+    # logs all live in the app data
+    # folder below. The upstream
+    # MariaDB and Redis services are
+    # optional and are not used.
+    image: ctfd/ctfd:3.8.9
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # WebUI and API on port 8000
+    # inside the container, published
+    # at <NAS>:18542. No fixed default
+    # credentials are shipped and no
+    # preset admin is configured: on
+    # first visit the setup wizard
+    # creates the administrator
+    # account you choose, so complete
+    # it promptly before anyone else
+    # on the LAN does. Traffic is
+    # plain unencrypted HTTP; trusted
+    # LAN only, never expose it to
+    # the internet.
+    ports:
+      - "18542:8000"
+    # App data folder: data holds the
+    # SQLite database (ctfd.db),
+    # uploads, logs and the generated
+    # secret key under config, and
+    # cache holds the filesystem
+    # cache. Back the whole folder
+    # up; deleting it deletes the
+    # competition, accounts,
+    # submissions and uploads in it.
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/data
+      - /Volume1/DockerAppData/__APP_ID__/data/cache:/opt/CTFd/.data
+    # Configuration by environment
+    # only; no credentials are set
+    # here (the wrapper below
+    # generates the secret key).
+    # DATABASE_URL points at the
+    # embedded SQLite database in the
+    # app data folder, so no external
+    # MariaDB or Redis is needed.
+    # UPDATE_CHECK=false disables
+    # the upstream update check,
+    # which would otherwise send
+    # anonymous usage data (hashed
+    # event name, version, Python
+    # version, database driver,
+    # challenge, user and team
+    # counts) to versioning.ctfd.io
+    # after setup.
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - no_proxy=127.0.0.1,localhost
+      - DATABASE_URL=sqlite:////data/ctfd.db
+      - UPLOAD_FOLDER=/data/uploads
+      - LOG_FOLDER=/data/logs
+      - UPDATE_CHECK=false
+      - WORKERS=1
+    # user: "1001:1001" is the
+    # official image's own
+    # unprivileged ctfd user, stated
+    # explicitly: the server never
+    # runs as root. No privileged
+    # mode, host networking or device
+    # access is needed.
+    user: "1001:1001"
+    # Third-party connection
+    # disclosure: with the packaged
+    # settings CTFd makes no outbound
+    # connections by default; the
+    # upstream update check to
+    # versioning.ctfd.io is disabled
+    # above. Only if the
+    # administrator configures them
+    # in the admin panel or by
+    # editing this file does it
+    # contact an SMTP mail server or
+    # Mailgun for email, Amazon S3
+    # for uploads, or
+    # majorleaguecyber.org for OAuth
+    # login. No analytics or
+    # telemetry. Privacy: accounts,
+    # teams, challenge submissions,
+    # uploaded files, logs and the
+    # generated secret key live in
+    # the app data folder on this
+    # NAS; anyone who can read that
+    # folder can read them, so keep
+    # the LAN trusted and back the
+    # folder up. This is disclosed
+    # in the .lang in all 26
+    # languages.
+    # Entrypoint wrapper: on first
+    # start it generates a random
+    # secret key into
+    # /data/config/secret-key.txt
+    # (mode 600) in the app data
+    # folder, exports it as
+    # SECRET_KEY and execs the
+    # official image entrypoint,
+    # which migrates the SQLite
+    # database and starts gunicorn
+    # on port 8000. Later starts
+    # reuse the same key, so
+    # sessions survive restarts;
+    # deleting the file rotates the
+    # key and invalidates sessions.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        mkdir -p /data/uploads /data/logs /data/config /opt/CTFd/.data
+        key=/data/config/secret-key.txt
+        if [ ! -s "$$key" ]; then
+          tmp="$$key.tmp"
+          head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$$tmp"
+          chmod 600 "$$tmp"
+          mv "$$tmp" "$$key"
+        fi
+        SECRET_KEY=$$(cat "$$key")
+        if [ -z "$$SECRET_KEY" ]; then
+          echo "secret key generation failed; refusing to start" >&2
+          exit 1
+        fi
+        export SECRET_KEY
+        exec /opt/CTFd/docker-entrypoint.sh
+    # Healthcheck: python3 from the
+    # image GETs the WebUI root on
+    # port 8000; before setup it
+    # redirects to the setup wizard
+    # and afterwards it serves the
+    # front page, both HTTP 200 after
+    # redirects. start_period covers
+    # first-start database migration.
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+x-app-meta:
+  web:
+    port: 18542
+    protocol: http
